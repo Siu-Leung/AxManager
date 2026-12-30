@@ -1,46 +1,50 @@
-# AxManager fork — Android 17 (SDK 37) fix
+# AxManager fork: Android 17 package-list compatibility
 
-This is a personal fork of [fahrez182/AxManager](https://github.com/fahrez182/AxManager)
-with one change: make activation work on Android 17 (SDK 37).
+This fork tracks [AxManager](https://github.com/fahrez182/AxManager). The change
+addresses a startup failure reported in [upstream issue #322](https://github.com/fahrez182/AxManager/issues/322).
 
-## Problem (upstream issue #322, #312)
+## Change and scope
 
-On Android 17, `IPackageManager.getInstalledPackages(long, int)` returns
-`android.content.pm.PackageInfoList` instead of `ParceledListSlice`.
-`rikka.hidden:compat:4.4.0`'s `PackageManagerApis.getInstalledPackagesNoThrow` still
-declares the old return type, so the interface call throws:
+On the tested Android 17 (SDK 37) device, `IPackageManager.getInstalledPackages`
+returns `PackageInfoList`. `dev.rikka.hidden:compat:4.4.0` references the old
+`ParceledListSlice` return descriptor. The resulting `NoSuchMethodError` is
+converted to an empty list by the legacy wrapper, which prevents the server from
+finding the installed manager. A standalone device probe verified the old call
+fails and the platform method can list packages. That probe does not establish
+end-to-end startup of this fork.
 
+`PackageManagerCompat` keeps the original path below SDK 37. On SDK 37 and later
+it resolves the method by its parameter types, then reads the returned list.
+Flags, Android user IDs, manager APK path matching, certificate checks, caller
+UID checks, and permission handling are unchanged. Query failure still returns
+an empty list and now logs the exception type on the new path. No Android
+visibility policy is overridden.
+
+## Files and build
+
+- `server/src/main/java/frb/axeron/server/util/PackageManagerCompat.kt`: SDK-specific query.
+- `server/src/main/java/frb/axeron/server/`: server and configuration call sites.
+- `.github/workflows/build-fork.yml`: build, verify and archive a debug APK.
+
+Required toolchain: Oracle JDK 21, Android SDK 36, Build Tools 36.0.0,
+NDK 29.0.14206865, CMake 3.22.1, and the repository Gradle wrapper. No environment variables or secrets are required for standard debug signing.
+
+```sh
+git submodule update --init --recursive
+sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' \
+  'ndk;29.0.14206865' 'cmake;3.22.1'
+bash ./gradlew :manager:assembleDebug
 ```
-java.lang.NoSuchMethodError: No interface method getInstalledPackages(JI)Landroid/content/pm/ParceledListSlice;
-```
 
-…which the `NoThrow` wrapper swallows and returns an empty list. In
-`AxeronService.resolveRunningManager()` the lookup by `sourceDir` therefore never matches,
-`runningManager` stays null, and `axeron_server` loops on
-`can't tell the manager yet, retrying in 1s` until the manager gives up with
-`No connection from the AxManager server after 10 s`.
+GitHub Actions verifies the APK signature, archive and arm64 starter, then
+uploads `axmanager-android17-debug` with `SHA256SUMS.txt`. The APK contains arm64
+support, but it is not an arm64-only split. The debug key on each clean runner is
+not a stable distribution key; this APK cannot update the upstream APK in place.
 
-## Fix
+## Device acceptance
 
-New helper `server/src/main/java/frb/axeron/server/util/PackageManagerCompat.kt`:
-calls `IPackageManager.getInstalledPackages(long, int)` reflectively via
-`ServiceManager`, then calls `getList()` on whatever comes back
-(`ParceledListSlice` or `PackageInfoList` — both have it), and filters `PackageInfo`
-instances. Same "never throw → empty list" contract as the rikka helper.
-
-Replaced all 4 call sites of `PackageManagerApis.getInstalledPackagesNoThrow`:
-
-- `AxeronService.kt` — `resolveRunningManager()`, `sendBinderToClient()`, `getApplications()`
-- `AxeronConfigManager.kt` — permission refresh loop
-
-Everything else (`getPackageInfoNoThrow`, `getApplicationInfoNoThrow`,
-`getPackagesForUidNoThrow`) was tested on Android 17 and works, so it is untouched.
-
-## Build
-
-`.github/workflows/build-fork.yml` builds `:manager:assembleRelease` on ubuntu-latest
-(JDK 21, platform 36, build-tools 36.0.0, NDK 29.0.14206865, cmake 3.22.1) with a throwaway
-signing keystore, and uploads the arm64-v8a APK as a workflow artifact.
-
-Note: the APK is signed with a throwaway key, so it cannot be installed over the official
-app — uninstall the official one first.
+Use a test device with standard Android debugging authorization, not the existing
+installation. On SDK 37, confirm the manager connects after starting the service,
+its application list populates, and denied clients remain denied. Repeat basic
+activation and package enumeration on SDK 36. These are device checks; a green
+build alone does not establish them. Preserve the production app and its data.

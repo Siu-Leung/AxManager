@@ -1,14 +1,8 @@
-name: Build fork APK (Android 17 fix)
+name: Build AxManager compatibility APK
 
 on:
   push:
-    branches: [ main ]
-    paths:
-      - 'server/**'
-      - 'manager/**'
-      - 'build.gradle.kts'
-      - 'gradle/libs.versions.toml'
-      - '.github/workflows/build-fork.yml'
+    branches: [main, android17-compat-review]
   workflow_dispatch:
 
 permissions:
@@ -17,57 +11,54 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
-      - name: Checkout (with submodules)
+      - name: Check out source and pinned API submodule
         uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 0
 
-      - name: Set up JDK 21
+      - name: Set up the Oracle JDK required by Gradle
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: oracle
           java-version: '21'
 
-      - name: Setup Android SDK
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
-      - name: Install SDK packages (platform 36, build-tools 36.0.0, NDK 29, CMake)
+      - name: Install required Android components
         run: |
-          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1" "platform-tools"
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' \
+            'ndk;29.0.14206865' 'cmake;3.22.1'
 
-      - name: Generate throwaway signing keystore + local.properties
-        run: |
-          keytool -genkeypair -v -keystore fork.keystore -storetype PKCS12 \
-            -storepass forkpass123 -keypass forkpass123 \
-            -alias fork -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=AxManager fork, O=Siu-Leung, C=CN"
-          {
-            echo "signing.storeFile=$(pwd)/fork.keystore"
-            echo "signing.storePassword=forkpass123"
-            echo "signing.keyAlias=fork"
-            echo "signing.keyPassword=forkpass123"
-          } > local.properties
-          cat local.properties
-
-      - name: Setup Gradle
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Assemble manager APK (arm64-v8a)
-        run: ./gradlew :manager:assembleRelease --stacktrace -x lint
+      - name: Build debug APK
+        run: bash ./gradlew :manager:assembleDebug --stacktrace
 
-      - name: Collect APK
+      - name: Verify APK and collect checksums
+        shell: bash
         run: |
+          shopt -s nullglob
+          apks=(manager/build/outputs/apk/debug/*.apk)
+          test "${#apks[@]}" -eq 1
           mkdir -p out/apk
-          find manager/build/outputs/apk -name '*.apk' -print
-          cp manager/build/outputs/apk/release/*arm64-v8a*.apk out/apk/ 2>/dev/null || cp manager/build/outputs/apk/release/*.apk out/apk/
-          ls -l out/apk
-          sha256sum out/apk/*.apk
+          cp "${apks[0]}" out/apk/AxManager-android17-debug.apk
+          cd out/apk
+          apk=AxManager-android17-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" | rg -x 'lib/arm64-v8a/libaxeron\.so'
+          sha256sum "$apk" > SHA256SUMS.txt
 
-      - name: Upload APK artifact
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: axmanager-fork-arm64
-          path: out/apk/*.apk
+          name: axmanager-android17-debug
+          path: out/apk/
           if-no-files-found: error

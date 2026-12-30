@@ -31,9 +31,9 @@ import frb.axeron.server.ServerConstants.SHIZUKU_MANAGER_APPLICATION_ID
 import frb.axeron.server.api.RemoteProcessHolder
 import frb.axeron.server.axsh.AxshServer
 import frb.axeron.server.util.HandlerUtil
-import frb.axeron.server.util.PackageManagerCompat
 import frb.axeron.server.util.IContentProviderCompat
 import frb.axeron.server.util.OsUtils
+import frb.axeron.server.util.PackageManagerCompat
 import frb.axeron.server.util.UserHandleCompat
 import frb.axeron.shared.AxeronApiConstant
 import frb.axeron.shared.AxeronApiConstant.server.APPEND_ONLY_ENV
@@ -275,7 +275,7 @@ open class AxeronService :
         fun resolveRunningManager(): RunningManager? {
             val apk = System.getProperty("java.class.path")?.substringBefore(':') ?: return null
             val owner = PackageManagerCompat.getInstalledPackages(0, 0)
-                .firstOrNull { it.applicationInfo?.sourceDir == apk } ?: return null
+                .firstOrNull { it?.applicationInfo?.sourceDir == apk } ?: return null
             val digest = certDigest(owner.packageName) ?: return null
             return RunningManager(owner.packageName, owner.applicationInfo!!.uid, digest)
         }
@@ -1470,6 +1470,14 @@ open class AxeronService :
         super.exit()
     }
 
+    /** Serves the existing package-list transaction with the original flags and user scope. */
+    @Throws(RemoteException::class)
+    override fun getPackages(flags: Int): ParcelableListSlice<PackageInfo?>? {
+        val packages = PackageManagerCompat.getInstalledPackages(flags.toLong(), 0)
+        LOGGER.i("getPackages: %d", packages.size)
+        return ParcelableListSlice<PackageInfo?>(packages)
+    }
+
     override fun getApplications(userId: Int): ParcelableListSlice<PackageInfo?> {
         val list = ArrayList<PackageInfo?>()
 
@@ -1490,7 +1498,7 @@ open class AxeronService :
             )
 
             for (pi in packages) {
-                if (pi.packageName == managerPackage) continue
+                if (pi == null || pi.packageName == managerPackage) continue
                 if (pi.packageName == SHIZUKU_MANAGER_APPLICATION_ID) continue
 
                 val appInfo = pi.applicationInfo ?: continue

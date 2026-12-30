@@ -1,61 +1,57 @@
 package frb.axeron.server.util
 
 import android.content.pm.PackageInfo
+import android.os.Build
+import android.os.IBinder
 import android.os.ServiceManager
-import java.lang.reflect.Method
+import android.util.Log
+import java.lang.reflect.InvocationTargetException
+import rikka.hidden.compat.PackageManagerApis
 
-/**
- * Android 17 (SDK 37) changed `IPackageManager.getInstalledPackages(long, int)` to return
- * `android.content.pm.PackageInfoList` instead of `ParceledListSlice`. `rikka.hidden:compat:4.4.0`
- * calls the interface method with the old return type, gets a `NoSuchMethodError`, and its
- * `getInstalledPackagesNoThrow` swallows that and returns an empty list. The server then can never
- * find the manager APK and loops on "can't tell the manager yet".
- *
- * This helper reads the list through the same hidden API but without a compile-time return-type
- * cast: call `getInstalledPackages(long, int)` reflectively, then `getList()` on whatever object
- * comes back (both `ParceledListSlice` and `PackageInfoList` have it).
- */
-object PackageManagerCompat {
-    private val EMPTY: List<PackageInfo> = emptyList()
+/** Reads installed packages without changing the caller, flags, or user being queried. */
+internal object PackageManagerCompat {
+    private const val SDK_WITH_PACKAGE_INFO_LIST = 37
+    private const val PACKAGE_SERVICE = "package"
+    private const val PACKAGE_MANAGER_INTERFACE = "android.content.pm.IPackageManager"
+    private const val LOG_TAG = "AxPackageManagerCompat"
 
-    @Volatile
-    private var cached: Any? = null
-
-    private fun packageManager(): Any? {
-        cached?.let { return it }
+    /**
+     * Returns installed packages visible to the current caller for [userId] and [flags].
+     * Returns an empty list if the package service cannot answer; it never widens visibility.
+     */
+    fun getInstalledPackages(flags: Long, userId: Int): List<PackageInfo?> {
+        if (Build.VERSION.SDK_INT < SDK_WITH_PACKAGE_INFO_LIST) {
+            return PackageManagerApis.getInstalledPackagesNoThrow(flags, userId)
+        }
         return try {
-            val binder = ServiceManager.getService("package") ?: return null
-            val stub = Class.forName("android.content.pm.IPackageManager\$Stub")
-            val pm = stub.getMethod("asInterface", Class.forName("android.os.IBinder"))
-                .invoke(null, binder)
-            cached = pm
-            pm
-        } catch (_: Throwable) {
-            null
+            queryPackages(flags, userId)
+        } catch (failure: InvocationTargetException) {
+            logFailure(failure.targetException ?: failure)
+        } catch (failure: ReflectiveOperationException) {
+            logFailure(failure)
+        } catch (failure: SecurityException) {
+            logFailure(failure)
+        } catch (failure: LinkageError) {
+            logFailure(failure)
         }
     }
 
-    /**
-     * Same contract as `PackageManagerApis.getInstalledPackagesNoThrow(flags, userId)`, but
-     * tolerant of the Android 17 return-type change. Never throws; returns an empty list on any
-     * failure, like the rikka helper did.
-     */
-    @JvmStatic
-    fun getInstalledPackages(flags: Long, userId: Int): List<PackageInfo> {
-        val pm = packageManager() ?: return EMPTY
-        try {
-            val method: Method = pm.javaClass.getMethod(
-                "getInstalledPackages", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType
-            )
-            val result = method.invoke(pm, flags, userId) ?: return EMPTY
-            val list = try {
-                result.javaClass.getMethod("getList").invoke(result) as? List<*>
-            } catch (_: Throwable) {
-                result as? List<*>
-            }
-            return list?.filterIsInstance<PackageInfo>() ?: EMPTY
-        } catch (_: Throwable) {
-            return EMPTY
-        }
+    private fun queryPackages(flags: Long, userId: Int): List<PackageInfo> {
+        val binder = ServiceManager.getService(PACKAGE_SERVICE) ?: return emptyList()
+        val stub = Class.forName("$PACKAGE_MANAGER_INTERFACE\$Stub")
+        val packageManager = stub.getMethod("asInterface", IBinder::class.java)
+            .invoke(null, binder) ?: return emptyList()
+        // Resolve by parameter types: SDK 37 changed the return descriptor, not the inputs.
+        val query = Class.forName(PACKAGE_MANAGER_INTERFACE).getMethod(
+            "getInstalledPackages", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+        )
+        val slice = query.invoke(packageManager, flags, userId) ?: return emptyList()
+        val entries = slice.javaClass.getMethod("getList").invoke(slice)
+        return (entries as? List<*>)?.filterIsInstance<PackageInfo>() ?: emptyList()
+    }
+
+    private fun logFailure(failure: Throwable): List<PackageInfo> {
+        Log.w(LOG_TAG, "Installed package query failed: ${failure.javaClass.simpleName}")
+        return emptyList()
     }
 }

@@ -23,7 +23,7 @@ android {
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("frb-project")
+            signingConfig = signingConfigs.getByName("debug")
         }
         release {
             signingConfig = signingConfigs.getByName("frb-project")

@@ -8,10 +8,11 @@ import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import frb.axeron.ktx.workerHandler
 import frb.axeron.server.ServerConstants.PERMISSION
+import frb.axeron.server.util.PackageManagerCompat
 import frb.axeron.server.util.UserHandleCompat
 import frb.axeron.shared.AxeronApiConstant
 import frb.axeron.shared.PathHelper
-import frb.axeron.server.util.PackageManagerCompat
+import rikka.hidden.compat.PackageManagerApis
 import rikka.hidden.compat.UserManagerApis
 import java.io.FileNotFoundException
 import java.io.IOException
