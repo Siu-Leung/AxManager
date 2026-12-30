@@ -12,6 +12,7 @@ import frb.axeron.server.util.UserHandleCompat
 import frb.axeron.shared.AxeronApiConstant
 import frb.axeron.shared.PathHelper
 import frb.axeron.server.util.PackageManagerCompat
+import rikka.hidden.compat.PackageManagerApis
 import rikka.hidden.compat.UserManagerApis
 import java.io.FileNotFoundException
 import java.io.IOException

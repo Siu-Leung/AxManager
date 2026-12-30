@@ -1,9 +1,10 @@
-# AxManager fork — Android 17 (SDK 37) fix
+# AxManager fork — Android 17 (SDK 37) + Root activation + persistent signing
 
 This is a personal fork of [fahrez182/AxManager](https://github.com/fahrez182/AxManager)
-with one change: make activation work on Android 17 (SDK 37).
+containing three targeted fixes so builds run reliably on Android 17 (SDK 37) with KernelSU
+and can be updated in place (`覆盖安装`).
 
-## Problem (upstream issue #322, #312)
+## 1. Android 17 (SDK 37) `PackageInfoList` fix (upstream issue #322, #312)
 
 On Android 17, `IPackageManager.getInstalledPackages(long, int)` returns
 `android.content.pm.PackageInfoList` instead of `ParceledListSlice`.
@@ -20,27 +21,57 @@ java.lang.NoSuchMethodError: No interface method getInstalledPackages(JI)Landroi
 `can't tell the manager yet, retrying in 1s` until the manager gives up with
 `No connection from the AxManager server after 10 s`.
 
-## Fix
+**Fix**: `server/src/main/java/frb/axeron/server/util/PackageManagerCompat.kt` keeps the
+direct `PackageManagerApis` path below SDK 37, and on SDK 37+ calls
+`IPackageManager.getInstalledPackages(long, int)` reflectively via `ServiceManager`, reads
+`getList()` on whatever comes back (`ParceledListSlice` or `PackageInfoList`), filters
+`PackageInfo` instances, and logs failure exception types via `Log.w("AxPackageManagerCompat", ...)`.
 
-New helper `server/src/main/java/frb/axeron/server/util/PackageManagerCompat.kt`:
-calls `IPackageManager.getInstalledPackages(long, int)` reflectively via
-`ServiceManager`, then calls `getList()` on whatever comes back
-(`ParceledListSlice` or `PackageInfoList` — both have it), and filters `PackageInfo`
-instances. Same "never throw → empty list" contract as the rikka helper.
+All 5 call sites are routed through `PackageManagerCompat`:
 
-Replaced all 4 call sites of `PackageManagerApis.getInstalledPackagesNoThrow`:
-
-- `AxeronService.kt` — `resolveRunningManager()`, `sendBinderToClient()`, `getApplications()`
+- `AxeronService.kt` — `resolveRunningManager()`, `sendBinderToClient()`, `getPackages()`, `getApplications()`
 - `AxeronConfigManager.kt` — permission refresh loop
 
 Everything else (`getPackageInfoNoThrow`, `getApplicationInfoNoThrow`,
 `getPackagesForUidNoThrow`) was tested on Android 17 and works, so it is untouched.
 
+## 2. Root activation shell acquisition fix
+
+`AxeronApplication` sets `libsu`'s default builder to `sh -c "'.../libaxsh.so' || su"`.
+When the server is not yet running, tapping Direct Activate (Root) or running boot-time root
+activation waited 3 seconds for `AxBroker` inside `libaxsh.so` to time out, then ran `su`
+inside `sh -c` — bypassing `libsu`'s built-in fallback. Whenever `su` exited without opening
+an interactive shell (e.g. missing `/system/bin/su` when SuCompat is disabled, or a stale
+KernelSU grant), `libsu` threw `NoShellException` / `IOException: Created process is not a shell`.
+
+**Fix**: `createRootShell()` in `manager/src/main/java/frb/axeron/manager/ui/util/AxeronCli.kt`
+acquires a dedicated `su` shell directly (bypassing `libaxsh.so`) and falls back through
+common `su` binary paths (`/data/adb/ksu/bin/su`, `/data/adb/ap/bin/su`, `/sbin/su`,
+`/system/xbin/su`, `/system/bin/su`). Both `ActivateViewModel.startRootInternal()` (capturing
+stdout/stderr explicitly with `.to(ArrayList(), ArrayList())`) and
+`BootCompleteReceiver.startRoot()` now use `createRootShell()`.
+
+## 3. Persistent fork signing for in-place updates (`覆盖安装`)
+
+Earlier CI runs generated a throwaway keystore (or ephemeral runner `debug.keystore`) on every
+build, changing the signing certificate and Android UID on every reinstall and breaking
+KernelSU's allowlist entry.
+
+This fork now ships a dedicated persistent keystore at `gradle/fork-signing.keystore`
+(alias `axmanager-fork`, DN `CN=AxManager Fork, O=Siu-Leung, C=CN`, SHA-256 fingerprint
+`24:11:5E:EC:E7:9A:14:03:41:21:E0:99:AF:6A:26:E7:F0:6C:A5:B4:7B:E1:DF:2A:99:16:A0:D4:73:8F:61:5D`).
+`build.gradle.kts` defaults `signingConfigs["frb-project"]` (used by both `debug` and
+`release` in `manager/build.gradle.kts`) to this keystore unless overridden via
+`local.properties` (or `SIGNING_KEYSTORE_BASE64` and related repository secrets in CI).
+
+> **One-time migration**: Uninstall any older official or ephemeral-key CI build (such as the
+> earlier `r516` debug build) **once**, install a build signed with this keystore, and grant
+> Root in KernelSU once. Every subsequent local or CI build from this fork shares the exact
+> same certificate and can be updated directly in place (`adb install -r` or tap-to-install).
+
 ## Build
 
-`.github/workflows/build-fork.yml` builds `:manager:assembleRelease` on ubuntu-latest
-(JDK 21, platform 36, build-tools 36.0.0, NDK 29.0.14206865, cmake 3.22.1) with a throwaway
-signing keystore, and uploads the arm64-v8a APK as a workflow artifact.
-
-Note: the APK is signed with a throwaway key, so it cannot be installed over the official
-app — uninstall the official one first.
+`.github/workflows/build-fork.yml` runs `:manager:testDebugUnitTest :manager:assembleRelease`
+on `ubuntu-latest` (Oracle JDK 21, platform 36, build-tools 36.0.0, NDK 29.0.14206865,
+CMake 3.22.1), verifies the APK signature and native starter with `apksigner` and `unzip`,
+and uploads the `arm64-v8a` release APK with `SHA256SUMS.txt` as `axmanager-fork-arm64`.

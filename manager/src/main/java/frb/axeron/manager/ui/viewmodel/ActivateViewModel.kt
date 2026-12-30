@@ -32,6 +32,7 @@ import frb.axeron.manager.adb.AdbStarter.stopTcp
 import frb.axeron.manager.adb.AdbStateInfo
 import frb.axeron.manager.ui.component.ActionLog
 import frb.axeron.manager.ui.util.Stealth
+import frb.axeron.manager.ui.util.createRootShell
 import frb.axeron.shared.AxeronApiConstant
 import frb.axeron.shared.PathHelper
 import kotlinx.coroutines.CompletableDeferred
@@ -435,9 +436,12 @@ class ActivateViewModel : ViewModel() {
             setTryToActivate(true)
 
             ActivationLog.info("Requesting root access…")
-            if (!Shell.getShell().isRoot) {
-                ActivationLog.error("Root access wasn't granted (no su, or the request was denied)")
-                Shell.getCachedShell()?.close()
+            val rootShell = createRootShell()
+            if (rootShell == null) {
+                ActivationLog.error(
+                    "Root access wasn't granted (no su, or request denied — in KernelSU/APatch, " +
+                        "re-toggle Root for AxManager and ensure SuCompat is enabled)"
+                )
                 return@withContext ACTIVATE_FAILED
             }
             ActivationLog.success("Root access granted")
@@ -452,7 +456,9 @@ class ActivateViewModel : ViewModel() {
                 if (mode == AxeronSettings.LaunchMethod.ROOT_AS_SHELL) "Running the starter as shell (uid 2000)…"
                 else "Running the starter as root…"
             )
-            val result = Shell.cmd(command).exec()
+            val result = rootShell.use { shell ->
+                shell.newJob().add(command).to(ArrayList(), ArrayList()).exec()
+            }
             result.out.forEach(ActivationLog::output)
             result.err.forEach(ActivationLog::output)
             if (result.isSuccess) {

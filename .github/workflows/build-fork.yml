@@ -2,13 +2,9 @@ name: Build fork APK (Android 17 fix)
 
 on:
   push:
+    branches: [ main, 'fix/**' ]
+  pull_request:
     branches: [ main ]
-    paths:
-      - 'server/**'
-      - 'manager/**'
-      - 'build.gradle.kts'
-      - 'gradle/libs.versions.toml'
-      - '.github/workflows/build-fork.yml'
   workflow_dispatch:
 
 permissions:
@@ -19,55 +15,75 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Checkout (with submodules)
+      - name: Checkout (with submodules and full history)
         uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 0
 
-      - name: Set up JDK 21
+      - name: Set up JDK 21 (Oracle, matching gradle-daemon-jvm.properties)
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: oracle
           java-version: '21'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Install SDK packages (platform 36, build-tools 36.0.0, NDK 29, CMake)
         run: |
-          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1" "platform-tools"
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
 
-      - name: Generate throwaway signing keystore + local.properties
+      - name: Configure optional custom signing secret
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          keytool -genkeypair -v -keystore fork.keystore -storetype PKCS12 \
-            -storepass forkpass123 -keypass forkpass123 \
-            -alias fork -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=AxManager fork, O=Siu-Leung, C=CN"
-          {
-            echo "signing.storeFile=$(pwd)/fork.keystore"
-            echo "signing.storePassword=forkpass123"
-            echo "signing.keyAlias=fork"
-            echo "signing.keyPassword=forkpass123"
-          } > local.properties
-          cat local.properties
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 -d > custom-signing.keystore
+            {
+              echo "signing.storeFile=$(pwd)/custom-signing.keystore"
+              echo "signing.storePassword=$SIGNING_STORE_PASSWORD"
+              echo "signing.keyAlias=$SIGNING_KEY_ALIAS"
+              echo "signing.keyPassword=$SIGNING_KEY_PASSWORD"
+            } > local.properties
+            echo "Using custom signing keystore from repository secrets."
+          else
+            echo "Using committed persistent keystore gradle/fork-signing.keystore."
+          fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Assemble manager APK (arm64-v8a)
-        run: ./gradlew :manager:assembleRelease --stacktrace -x lint
+      - name: Test and assemble release APKs
+        run: bash ./gradlew :manager:testDebugUnitTest :manager:assembleRelease --stacktrace -x lint
 
-      - name: Collect APK
+      - name: Verify arm64-v8a APK and collect checksums
+        shell: bash
         run: |
+          shopt -s nullglob
           mkdir -p out/apk
-          find manager/build/outputs/apk -name '*.apk' -print
-          cp manager/build/outputs/apk/release/*arm64-v8a*.apk out/apk/ 2>/dev/null || cp manager/build/outputs/apk/release/*.apk out/apk/
+          apks=(manager/build/outputs/apk/release/*arm64-v8a*.apk)
+          if [ "${#apks[@]}" -eq 0 ]; then
+            apks=(manager/build/outputs/apk/release/*.apk)
+          fi
+          test "${#apks[@]}" -ge 1
+          cp "${apks[0]}" out/apk/
+          apk=$(find out/apk -maxdepth 1 -name '*.apk' -print -quit)
           ls -l out/apk
-          sha256sum out/apk/*.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libaxeron.so'
+          (cd out/apk && sha256sum "$(basename "$apk")" > SHA256SUMS.txt)
+          cat out/apk/SHA256SUMS.txt
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: axmanager-fork-arm64
-          path: out/apk/*.apk
+          path: out/apk/
           if-no-files-found: error

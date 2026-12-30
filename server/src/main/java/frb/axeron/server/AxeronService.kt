@@ -1470,6 +1470,14 @@ open class AxeronService :
         super.exit()
     }
 
+    /** Serves the existing package-list transaction using Android 17-safe PackageManagerCompat. */
+    @Throws(RemoteException::class)
+    override fun getPackages(flags: Int): ParcelableListSlice<PackageInfo?> {
+        val list = PackageManagerCompat.getInstalledPackages(flags.toLong(), 0)
+        LOGGER.i("getPackages: %d", list.size)
+        return ParcelableListSlice<PackageInfo?>(list)
+    }
+
     override fun getApplications(userId: Int): ParcelableListSlice<PackageInfo?> {
         val list = ArrayList<PackageInfo?>()
 

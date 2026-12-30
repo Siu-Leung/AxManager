@@ -14,6 +14,7 @@ import frb.axeron.api.core.AxeronSettings
 import frb.axeron.api.core.Starter
 import frb.axeron.manager.adb.AdbStarter
 import frb.axeron.manager.adb.BootWatchdogService
+import frb.axeron.manager.ui.util.createRootShell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -84,7 +85,7 @@ class BootCompleteReceiver : BroadcastReceiver() {
     }
 
     private fun startRoot(mode: Int) {
-        if (!Shell.getShell().isRoot) {
+        val rootShell = createRootShell() ?: run {
             Shell.getCachedShell()?.close()
             return
         }
@@ -95,7 +96,13 @@ class BootCompleteReceiver : BroadcastReceiver() {
             Starter.internalCommand
         }
 
-        Shell.cmd(command).exec()
+        try {
+            rootShell.use { shell ->
+                shell.newJob().add(command).exec()
+            }
+        } finally {
+            Shell.getCachedShell()?.close()
+        }
     }
 
     fun safeFinish(pending: PendingResult) {

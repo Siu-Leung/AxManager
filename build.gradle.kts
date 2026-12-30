@@ -36,11 +36,18 @@ subprojects {
             ndkVersion = "29.0.14206865"
             signingConfigs {
                 create("frb-project") {
-                    storeFile =
-                        localProperties.getProperty("signing.storeFile")?.let { file(it) }
-                    storePassword = localProperties.getProperty("signing.storePassword")
-                    keyAlias = localProperties.getProperty("signing.keyAlias")
-                    keyPassword = localProperties.getProperty("signing.keyPassword")
+                    val customStore = localProperties.getProperty("signing.storeFile")?.takeIf { it.isNotBlank() }
+                    if (customStore != null) {
+                        storeFile = file(customStore)
+                        storePassword = localProperties.getProperty("signing.storePassword")
+                        keyAlias = localProperties.getProperty("signing.keyAlias")
+                        keyPassword = localProperties.getProperty("signing.keyPassword")
+                    } else {
+                        storeFile = rootProject.file("gradle/fork-signing.keystore")
+                        storePassword = "android"
+                        keyAlias = "axmanager-fork"
+                        keyPassword = "android"
+                    }
                 }
             }
             defaultConfig {

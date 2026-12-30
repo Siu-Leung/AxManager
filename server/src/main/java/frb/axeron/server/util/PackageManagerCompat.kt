@@ -1,7 +1,12 @@
 package frb.axeron.server.util
 
 import android.content.pm.PackageInfo
+import android.os.Build
+import android.os.IBinder
 import android.os.ServiceManager
+import android.util.Log
+import rikka.hidden.compat.PackageManagerApis
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 
 /**
@@ -11,11 +16,16 @@ import java.lang.reflect.Method
  * `getInstalledPackagesNoThrow` swallows that and returns an empty list. The server then can never
  * find the manager APK and loops on "can't tell the manager yet".
  *
- * This helper reads the list through the same hidden API but without a compile-time return-type
- * cast: call `getInstalledPackages(long, int)` reflectively, then `getList()` on whatever object
- * comes back (both `ParceledListSlice` and `PackageInfoList` have it).
+ * Below SDK 37 this helper keeps the original `PackageManagerApis` path. On SDK 37+ it reads the
+ * list through the same hidden API without a compile-time return-type cast: call
+ * `getInstalledPackages(long, int)` reflectively on `IPackageManager`, then `getList()` on
+ * whatever object comes back (both `ParceledListSlice` and `PackageInfoList` have it).
  */
 object PackageManagerCompat {
+    private const val SDK_WITH_PACKAGE_INFO_LIST = 37
+    private const val PACKAGE_SERVICE = "package"
+    private const val PACKAGE_MANAGER_INTERFACE = "android.content.pm.IPackageManager"
+    private const val LOG_TAG = "AxPackageManagerCompat"
     private val EMPTY: List<PackageInfo> = emptyList()
 
     @Volatile
@@ -24,13 +34,23 @@ object PackageManagerCompat {
     private fun packageManager(): Any? {
         cached?.let { return it }
         return try {
-            val binder = ServiceManager.getService("package") ?: return null
-            val stub = Class.forName("android.content.pm.IPackageManager\$Stub")
-            val pm = stub.getMethod("asInterface", Class.forName("android.os.IBinder"))
-                .invoke(null, binder)
+            val binder = ServiceManager.getService(PACKAGE_SERVICE) ?: return null
+            val stub = Class.forName("$PACKAGE_MANAGER_INTERFACE\$Stub")
+            val pm = stub.getMethod("asInterface", IBinder::class.java)
+                .invoke(null, binder) ?: return null
             cached = pm
             pm
-        } catch (_: Throwable) {
+        } catch (failure: InvocationTargetException) {
+            logFailure(failure.targetException ?: failure)
+            null
+        } catch (failure: ReflectiveOperationException) {
+            logFailure(failure)
+            null
+        } catch (failure: SecurityException) {
+            logFailure(failure)
+            null
+        } catch (failure: LinkageError) {
+            logFailure(failure)
             null
         }
     }
@@ -42,20 +62,35 @@ object PackageManagerCompat {
      */
     @JvmStatic
     fun getInstalledPackages(flags: Long, userId: Int): List<PackageInfo> {
+        if (Build.VERSION.SDK_INT < SDK_WITH_PACKAGE_INFO_LIST) {
+            return PackageManagerApis.getInstalledPackagesNoThrow(flags, userId).filterNotNull()
+        }
         val pm = packageManager() ?: return EMPTY
-        try {
-            val method: Method = pm.javaClass.getMethod(
+        return try {
+            // Resolve by parameter types on the interface: SDK 37 changed the return descriptor, not the inputs.
+            val method: Method = Class.forName(PACKAGE_MANAGER_INTERFACE).getMethod(
                 "getInstalledPackages", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType
             )
             val result = method.invoke(pm, flags, userId) ?: return EMPTY
             val list = try {
                 result.javaClass.getMethod("getList").invoke(result) as? List<*>
-            } catch (_: Throwable) {
+            } catch (_: NoSuchMethodException) {
                 result as? List<*>
             }
-            return list?.filterIsInstance<PackageInfo>() ?: EMPTY
-        } catch (_: Throwable) {
-            return EMPTY
+            list?.filterIsInstance<PackageInfo>() ?: EMPTY
+        } catch (failure: InvocationTargetException) {
+            logFailure(failure.targetException ?: failure)
+        } catch (failure: ReflectiveOperationException) {
+            logFailure(failure)
+        } catch (failure: SecurityException) {
+            logFailure(failure)
+        } catch (failure: LinkageError) {
+            logFailure(failure)
         }
+    }
+
+    private fun logFailure(failure: Throwable): List<PackageInfo> {
+        Log.w(LOG_TAG, "Installed package query failed: ${failure.javaClass.simpleName}")
+        return EMPTY
     }
 }
