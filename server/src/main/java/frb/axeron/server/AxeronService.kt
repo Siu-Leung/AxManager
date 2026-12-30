@@ -1576,7 +1576,6 @@ open class AxeronService :
 
         if ((mask and ConfigManager.MASK_PERMISSION) != 0) {
             val allowed = (value and ConfigManager.FLAG_ALLOWED) != 0
-            (value and ConfigManager.FLAG_DENIED) != 0
 
             val records: MutableList<ClientRecord> =
                 clientManager.findClients(uid)

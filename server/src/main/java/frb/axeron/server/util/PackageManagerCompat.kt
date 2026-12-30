@@ -28,18 +28,28 @@ object PackageManagerCompat {
     private const val LOG_TAG = "AxPackageManagerCompat"
     private val EMPTY: List<PackageInfo> = emptyList()
 
-    @Volatile
-    private var cached: Any? = null
+    private class CachedPm(
+        val binder: IBinder,
+        val proxy: Any,
+        val queryMethod: Method
+    )
 
-    private fun packageManager(): Any? {
-        cached?.let { return it }
+    @Volatile
+    private var cached: CachedPm? = null
+
+    private fun packageManager(): CachedPm? {
+        cached?.takeIf { it.binder.isBinderAlive }?.let { return it }
         return try {
             val binder = ServiceManager.getService(PACKAGE_SERVICE) ?: return null
+            val iface = Class.forName(PACKAGE_MANAGER_INTERFACE)
             val stub = Class.forName("$PACKAGE_MANAGER_INTERFACE\$Stub")
-            val pm = stub.getMethod("asInterface", IBinder::class.java)
+            val proxy = stub.getMethod("asInterface", IBinder::class.java)
                 .invoke(null, binder) ?: return null
-            cached = pm
-            pm
+            // Resolve by parameter types on the interface: SDK 37 changed the return descriptor, not the inputs.
+            val queryMethod = iface.getMethod(
+                "getInstalledPackages", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType
+            )
+            CachedPm(binder, proxy, queryMethod).also { cached = it }
         } catch (failure: InvocationTargetException) {
             logFailure(failure.targetException ?: failure)
             null
@@ -67,11 +77,7 @@ object PackageManagerCompat {
         }
         val pm = packageManager() ?: return EMPTY
         return try {
-            // Resolve by parameter types on the interface: SDK 37 changed the return descriptor, not the inputs.
-            val method: Method = Class.forName(PACKAGE_MANAGER_INTERFACE).getMethod(
-                "getInstalledPackages", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType
-            )
-            val result = method.invoke(pm, flags, userId) ?: return EMPTY
+            val result = pm.queryMethod.invoke(pm.proxy, flags, userId) ?: return EMPTY
             val list = try {
                 result.javaClass.getMethod("getList").invoke(result) as? List<*>
             } catch (_: NoSuchMethodException) {

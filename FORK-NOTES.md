@@ -69,6 +69,16 @@ This fork now ships a dedicated persistent keystore at `gradle/fork-signing.keys
 > Root in KernelSU once. Every subsequent local or CI build from this fork shares the exact
 > same certificate and can be updated directly in place (`adb install -r` or tap-to-install).
 
+## 4. Audit fixes, slimming, and UI cleanup
+
+- **Privilege grants reverting to Ask (upstream #303)**: `AxeronConfigManager.updateLocked()` now backfills `entry.packages` via `PackageManagerApis.getPackagesForUidNoThrow(uid)` when `packages == null` and the entry list is empty, and populates `entry.signature` if missing.
+- **Plugin WebUI `moduleDir` serialization (upstream #297)**: `KsuWebInterface.moduleInfo()` now returns `modDir.absolutePath` instead of a Gson-serialized `java.io.File`.
+- **Plugin WebUI localhost & CORS (upstream #302)**: `WebUIActivity` enables `WebSettings.MIXED_CONTENT_ALWAYS_ALLOW` and adds `Access-Control-Allow-Origin: *` headers on bundled JS, `AxPathHandler`, and icon responses.
+- **Plugin uninstall Snackbar**: `PluginList.onModuleUninstall()` now displays the uninstall result Snackbar with a working Re-ignite action instead of discarding unused expressions.
+- **Stability hardening**: `PackageManagerCompat` caches the binder/proxy/`Method` together with `isBinderAlive` checks; `Downloader.kt` closes `DownloadManager` cursors safely; `AppsViewModel.AppInfo.uid` guards null `applicationInfo`.
+- **Slimming & dependency cleanup**: Removes unreachable legacy screens (`Apps.kt`, `AddApps.kt`), removes the duplicate startup package scan in `AxActivity.kt`, replaces `sdp` dimens in `ic_exec.xml` with `dp`, removes 5 unused dependencies from `manager/build.gradle.kts` (`libsu-io`, `sdp-android`, `sheets-compose-dialogs`), and cleans unused catalog entries.
+- **Update check & author promo removal**: Removes the upstream app update checker (`UpdateCard`, `checkNewVersion`, `LatestVersionInfo`, `ReleaseApkSelector`), home `LinksCard`, settings `DeveloperInfo` sheet, and upstream doc URLs/drawables (root `LICENSE` and `NOTICE` are retained for Apache 2.0 compliance).
+
 ## Build
 
 `.github/workflows/build-fork.yml` runs `:manager:testDebugUnitTest :manager:assembleRelease`

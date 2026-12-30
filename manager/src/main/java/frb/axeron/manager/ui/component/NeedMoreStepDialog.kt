@@ -31,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -67,7 +66,6 @@ fun NeedMoreStepDialog(
 ) {
     val context = LocalContext.current
     val pm = context.packageManager
-    val uriHandler = LocalUriHandler.current
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -159,22 +157,6 @@ fun NeedMoreStepDialog(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(Modifier.height(24.dp))
-
-            Button(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    uriHandler.openUri("https://fahrez182.github.io/AxManager/guide/faq.html#start-via-wireless-debugging-start-by-connecting-to-a-computer-the-permission-of-adb-is-limited")
-                },
-                shape = AxPanelShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            ) {
-                Text(stringResource(R.string.learn_more))
-            }
-
-            Spacer(Modifier.height(8.dp))
 
             Button(
                 modifier = Modifier.fillMaxWidth(),

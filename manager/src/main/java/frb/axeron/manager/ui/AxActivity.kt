@@ -97,7 +97,6 @@ import frb.axeron.manager.ui.util.LocalFloatingBarInset
 import frb.axeron.manager.ui.util.LocalSnackbarHost
 import frb.axeron.manager.ui.util.LocaleHelper
 import frb.axeron.manager.ui.viewmodel.ActivateViewModel
-import frb.axeron.manager.ui.viewmodel.AppsViewModel
 import frb.axeron.manager.ui.viewmodel.PluginViewModel
 import frb.axeron.manager.ui.viewmodel.PrivilegeViewModel
 import frb.axeron.manager.ui.viewmodel.SettingsViewModel
@@ -166,7 +165,6 @@ class AxActivity : ComponentActivity() {
 
         val activateViewModel: ActivateViewModel = viewModel<ActivateViewModel>()
 
-        val appsViewModel: AppsViewModel = viewModel<AppsViewModel>()
         val privilegeViewModel: PrivilegeViewModel = viewModel<PrivilegeViewModel>()
         val pluginViewModel: PluginViewModel = viewModel<PluginViewModel>()
 
@@ -233,10 +231,7 @@ class AxActivity : ComponentActivity() {
                 // pluginViewModel is prioritized because of BottomBar badge
                 pluginViewModel.fetchModuleList()
 
-                // Stagger other loads to avoid UI stutter during startup/navigation
-                delay(500)
-                appsViewModel.loadInstalledApps()
-
+                // Stagger privilege load to avoid UI stutter during startup/navigation
                 delay(500)
                 privilegeViewModel.loadInstalledApps()
             }
@@ -245,7 +240,6 @@ class AxActivity : ComponentActivity() {
         val viewModelGlobal = remember {
             ViewModelGlobal(
                 settingsViewModel = settingsViewModel,
-                appsViewModel = appsViewModel,
                 activateViewModel = activateViewModel,
                 pluginViewModel = pluginViewModel,
                 privilegeViewModel = privilegeViewModel

@@ -9,10 +9,6 @@ import android.os.Looper
 import frb.axeron.api.core.Engine
 import java.lang.ref.WeakReference
 
-
-/**
- * By FahrezONE
- */
 object AppIconUtil {
 
     private val iconCache = HashMap<String, WeakReference<Bitmap>>()

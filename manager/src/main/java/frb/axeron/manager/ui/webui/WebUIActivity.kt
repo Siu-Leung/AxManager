@@ -17,6 +17,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -247,7 +248,9 @@ class WebUIActivity : ComponentActivity() {
                     "application/javascript",
                     null,
                     assets.open("js/kernelsu.js")
-                )
+                ).apply {
+                    responseHeaders = mapOf("Access-Control-Allow-Origin" to "*")
+                }
             }.done()
             .addDomain("axeron.js").addHandler { _, _, request ->
                 Log.d("WebUIActivity", "request: " + request.url.toString())
@@ -255,7 +258,9 @@ class WebUIActivity : ComponentActivity() {
                     "application/javascript",
                     null,
                     assets.open("js/axeron.js")
-                )
+                ).apply {
+                    responseHeaders = mapOf("Access-Control-Allow-Origin" to "*")
+                }
             }.done()
             .addScheme("ksu")
             .addDomain("icon").addPathHandler("/", iconHandler).done()
@@ -312,6 +317,7 @@ class WebUIActivity : ComponentActivity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
 
             addJavascriptInterface(AxWebInterface(this@WebUIActivity, this, pluginDir), "Axeron")
             addJavascriptInterface(ksuInterface, "ksu")
@@ -525,7 +531,7 @@ class WebUIActivity : ComponentActivity() {
         }
 
         val sdf = SimpleDateFormat("yyyy-MM-dd_HHmmss", Locale.getDefault())
-        val fileName = "${plugin.dirId}_${sdf.format(Date())}${extension ?: ""}"
+        val fileName = "${plugin.dirId}_${sdf.format(Date())}$extension"
 
         try {
             pendingDownloadData = Base64.decode(base64Data, Base64.DEFAULT)

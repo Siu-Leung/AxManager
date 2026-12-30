@@ -66,7 +66,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -506,9 +505,6 @@ fun WirelessDebuggingCard(activateViewModel: ActivateViewModel, runner: Activati
     }
 
     val dialogDeveloper = rememberConfirmDialog()
-    val uriHandler = LocalUriHandler.current
-    val stepByStepUrl =
-        "https://fahrez182.github.io/AxManager/guide/user-manual.html#start-with-wireless-debugging"
 
     LaunchedEffect(activateViewModel.devSettings) {
         if (activateViewModel.devSettings) {
@@ -530,7 +526,6 @@ fun WirelessDebuggingCard(activateViewModel: ActivateViewModel, runner: Activati
     val content = stringResource(R.string.enable_wireless_debugging_msg)
     val confirm = stringResource(R.string.open_developer_opt)
     val cancel = stringResource(R.string.cancel)
-    val neutral = stringResource(R.string.step_by_step)
 
     ActivationMethodCard(
         icon = Icons.Outlined.Wifi,
@@ -547,12 +542,10 @@ fun WirelessDebuggingCard(activateViewModel: ActivateViewModel, runner: Activati
                                 title = title,
                                 content = content,
                                 confirm = confirm,
-                                dismiss = cancel,
-                                neutral = neutral
+                                dismiss = cancel
                             )
                         ) {
                             ConfirmResult.Confirmed -> activateViewModel.setLaunchDevSettings(true)
-                            ConfirmResult.Neutral -> uriHandler.openUri(stepByStepUrl)
                             else -> Unit
                         }
                     }
