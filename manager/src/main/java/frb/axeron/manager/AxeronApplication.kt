@@ -53,6 +53,7 @@ class AxeronApplication : Engine() {
         // The server writes /sdcard/axeron/axsh for us; with it back after an update, the
         // launcher gets the new libaxsh.so path before anyone opens the card that offers it.
         Axeron.addBinderReceivedListenerSticky {
+            AdbStarter.onManagerReady(this)
             thread(name = "axsh-launcher") { AxshLauncher.ensure(this) }
         }
     }
@@ -62,11 +63,12 @@ class AxeronApplication : Engine() {
         super.onCreate()
 
         val context = this
+        AdbStarter.onManagerReady(context)
         // Activation from the pairing notification takes the same steps as from the app.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             AdbPairingService.starter = { ctx, port ->
                 var info: AdbStateInfo? = null
-                AdbStarter.startAdbClient(ctx, port) { info = it }
+                AdbStarter.startAdbClient(ctx, port, closeWirelessAfterStart = true) { info = it }
                 if (info is AdbStateInfo.Success) Result.success(Unit)
                 else Result.failure(IllegalStateException(info?.message))
             }

@@ -79,6 +79,15 @@ This fork now ships a dedicated persistent keystore at `gradle/fork-signing.keys
 - **Slimming & dependency cleanup**: Removes unreachable legacy screens (`Apps.kt`, `AddApps.kt`), removes the duplicate startup package scan in `AxActivity.kt`, replaces `sdp` dimens in `ic_exec.xml` with `dp`, removes 5 unused dependencies from `manager/build.gradle.kts` (`libsu-io`, `sdp-android`, `sheets-compose-dialogs`), and cleans unused catalog entries.
 - **Update check & author promo removal**: Removes the upstream app update checker (`UpdateCard`, `checkNewVersion`, `LatestVersionInfo`, `ReleaseApkSelector`), home `LinksCard`, settings `DeveloperInfo` sheet, and upstream doc URLs/drawables (root `LICENSE` and `NOTICE` are retained for Apache 2.0 compliance).
 
+## 5. Stop wireless debugging prompts on every Wi-Fi switch
+
+On Android 16/17 (including vivo OriginOS 7), leaving `Settings.Global["adb_wifi_enabled"] == 1` active causes `AdbDebuggingManager` to prompt `"要在此网络上允许无线调试吗？"` whenever the phone switches Wi-Fi networks.
+
+- **Auto-disable after wireless/pairing activation**: `AdbStarter.startAdbWireless()` and `AdbPairingService.starter` now reset `adb_wifi_enabled` to `0` once `axeron_server` has started (before notifying callers so timeout cancellation cannot skip it), or immediately if wireless start fails/cancels after turning it on. First-time activation without `WRITE_SECURE_SETTINGS` defers shutdown until `Axeron.addBinderReceivedListenerSticky` fires via `AdbStarter.onManagerReady()`.
+- **One-time stale state cleanup**: On startup / binder attach, `AdbStarter.onManagerReady()` clears any `adb_wifi_enabled == 1` left behind by an earlier build once (`cleaned_stale_adb_wifi_v1`).
+- **TCP fast-path restored**: Restores `AdbEnvironment.isWifiRequired()` in `AdbStarter`, `ActivateViewModel`, and `BootWatchdogService` so TCP mode does not wait for Wi-Fi or turn on wireless debugging when `adbd` is already listening on a TCP port.
+- **Gate cancellation hardening**: `WifiReadyGate` and `AdbWifiGate` now use `AtomicBoolean` guards and expose `stop()`, invoked from `AdbStarter`'s `callbackFlow` `awaitClose`, and `WifiReadyGate` also checks `AdbEnvironment.isWifiConnected()` for Android 12+ where `WifiManager.connectionInfo` is redacted.
+
 ## Build
 
 `.github/workflows/build-fork.yml` runs `:manager:testDebugUnitTest :manager:assembleRelease`

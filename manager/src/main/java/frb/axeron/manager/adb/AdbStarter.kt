@@ -33,6 +33,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 object AdbStarter {
     private const val TAG = "AdbStarter"
+    private const val ADB_WIFI_ENABLED = "adb_wifi_enabled"
+    private const val CLEANED_STALE_ADB_WIFI_PREF = "cleaned_stale_adb_wifi_v1"
+    private val pendingDisableWirelessOnBinder = AtomicBoolean(false)
 
     /**
      * The native starter kills a running axeron_server before starting a new one. Two
@@ -58,8 +61,53 @@ object AdbStarter {
     private fun enableAdbSettings(cr: ContentResolver, wireless: Boolean) {
         Settings.Global.putInt(cr, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 1)
         Settings.Global.putInt(cr, Settings.Global.ADB_ENABLED, 1)
-        if (wireless) Settings.Global.putInt(cr, "adb_wifi_enabled", 1)
+        if (wireless) Settings.Global.putInt(cr, ADB_WIFI_ENABLED, 1)
         Settings.Global.putLong(cr, "adb_allowed_connection_time", 0L)
+    }
+
+    /**
+     * Turns off Android's wireless debugging toggle once we no longer need adbd over Wi-Fi.
+     * Returns true when we have WRITE_SECURE_SETTINGS and ensured the toggle is off (or already off).
+     */
+    fun disableWirelessDebugging(context: Context): Boolean {
+        if (context.checkSelfPermission(WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
+        return runCatching {
+            val cr = context.contentResolver
+            if (Settings.Global.getInt(cr, ADB_WIFI_ENABLED, 0) != 0) {
+                Settings.Global.putInt(cr, ADB_WIFI_ENABLED, 0)
+                ActivationLog.info("Turned off wireless debugging")
+            }
+            true
+        }.getOrElse {
+            Log.w(TAG, "Couldn't turn off wireless debugging", it)
+            false
+        }
+    }
+
+    /**
+     * Closes wireless debugging immediately if permitted, or defers until the server binds back
+     * and grants WRITE_SECURE_SETTINGS (first-time wireless/pairing activation).
+     */
+    fun finishWirelessSession(context: Context) {
+        if (!disableWirelessDebugging(context)) {
+            pendingDisableWirelessOnBinder.set(true)
+        }
+    }
+
+    /**
+     * Completes any deferred wireless debugging shutdown and runs a one-time cleanup for
+     * existing installs where an earlier build left adb_wifi_enabled stuck at 1.
+     */
+    fun onManagerReady(context: Context) {
+        if (pendingDisableWirelessOnBinder.compareAndSet(true, false)) {
+            disableWirelessDebugging(context)
+        }
+        val prefs = AxeronSettings.getPreferences()
+        if (!prefs.getBoolean(CLEANED_STALE_ADB_WIFI_PREF, false) && disableWirelessDebugging(context)) {
+            prefs.edit().putBoolean(CLEANED_STALE_ADB_WIFI_PREF, true).apply()
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -80,136 +128,160 @@ object AdbStarter {
 
         Log.d(TAG, "tcpPort: $tcpPort")
 
-        val port = runCatching {
-            Log.d(TAG, "awaitAdbPort: enter")
-
-            // Always through wireless debugging, even with adbd already on a TCP port: TCP mode
-            // only adds the switch to tcpip once connected (see startAdbClient).
-            ActivationLog.info("Waiting for Wi-Fi…")
-            onStep(ActivationStep.WIFI)
-
-            callbackFlow {
-                Log.d(TAG, "callbackFlow: start")
-
-                val closed = AtomicBoolean(false)
-
-                fun safeClose(cause: Throwable? = null) {
-                    if (closed.compareAndSet(false, true)) {
-                        if (cause != null) {
-                            Log.e(TAG, "callbackFlow: closing with error", cause)
-                            close(cause)
-                        } else {
-                            Log.d(TAG, "callbackFlow: closing normally")
-                            close()
-                        }
-                    } else {
-                        Log.w(TAG, "callbackFlow: safeClose called but already closed")
-                    }
-                }
-
-                val adbMdns = AdbMdns(context, AdbMdns.TLS_CONNECT) { p ->
-                    Log.d(TAG, "AdbMdns callback: port=$p")
-
-                    if (p <= 0) {
-                        Log.e(TAG, "AdbMdns callback: invalid port")
-                        safeClose(IllegalStateException(context.getString(R.string.adb_failed_to_get_port)))
-                        return@AdbMdns
-                    }
-
-                    val sendResult = trySend(p)
-                    Log.d(
-                        TAG,
-                        "callbackFlow: trySend($p) success=${sendResult.isSuccess}"
-                    )
-                    if (sendResult.isSuccess) ActivationLog.success("Found wireless debugging port $p")
-
-                    if (!sendResult.isSuccess) {
-                        safeClose(
-                            IllegalStateException(context.getString(R.string.failed_to_emit_port))
-                        )
-                        return@AdbMdns
-                    }
-
-                    safeClose()
-                }
-
-                Log.d(TAG, "callbackFlow: start WifiReadyGate")
-
-                WifiReadyGate(
-                    context,
-                    onReady = {
-                        Log.d(TAG, "WifiReadyGate: onReady")
-                        ActivationLog.success("Wi-Fi is connected")
-
-                        onStep(ActivationStep.WIRELESS_DEBUGGING)
-                        val cr = context.contentResolver
-                        if (context.checkSelfPermission(WRITE_SECURE_SETTINGS)
-                            == PackageManager.PERMISSION_GRANTED
-                        ) {
-                            ActivationLog.info("Turning on wireless debugging (WRITE_SECURE_SETTINGS granted)")
-                            enableAdbSettings(cr, wireless = true)
-                        } else {
-                            ActivationLog.warn("No WRITE_SECURE_SETTINGS — wireless debugging must already be on")
-                        }
-
-                        Log.d(TAG, "callbackFlow: start AdbWifiGate")
-
-                        AdbWifiGate(
-                            context,
-                            onReady = {
-                                ActivationLog.success("Wireless debugging is on")
-                                ActivationLog.info("Looking up the ADB port (mDNS)…")
-                                onStep(ActivationStep.PORT)
-                                adbMdns.runCatching {
-                                    start()
-                                }.onFailure {
-                                    ActivationLog.error("Couldn't start the mDNS lookup", it)
-                                    safeClose(it)
-                                }
-                            },
-                            onFail = {
-                                ActivationLog.error("Wireless debugging didn't turn on")
-                                safeClose(
-                                    IllegalStateException(context.getString(R.string.adb_wifi_failed_to_auto_active))
-                                )
-                            }
-                        ).start()
-                    },
-                    onFail = {
-                        ActivationLog.error("Wi-Fi isn't connected")
-                        safeClose(
-                            IllegalStateException(context.getString(R.string.wifi_failed_to_connect))
-                        )
-                    }
-                ).start()
-
-                awaitClose {
-                    Log.d(TAG, "callbackFlow: awaitClose -> stop mdns")
-                    adbMdns.stop()
-                }
-            }.first().also {
-                Log.d(TAG, "callbackFlow: first() received port=$it")
-            }
-        }.getOrElse {
-            ActivationLog.error("Couldn't get the ADB port", it)
-            result(AdbStateInfo.Failed(it.message ?: ""))
+        if (!AdbEnvironment.isWifiRequired()) {
+            ActivationLog.info("TCP mode is on and adbd listens on port $tcpPort — Wi-Fi not needed")
+            startAdbClient(context, tcpPort, onStep, closeWirelessAfterStart = false, result = result)
             return
         }
 
-        Log.d(TAG, "awaitAdbPort: SUCCESS port=$port")
+        val enabledWirelessHere = AtomicBoolean(false)
+        var handedOffToClient = false
 
+        try {
+            val port = runCatching {
+                Log.d(TAG, "awaitAdbPort: enter")
 
-        startAdbClient(context, port, onStep, result)
+                ActivationLog.info("Waiting for Wi-Fi…")
+                onStep(ActivationStep.WIFI)
+
+                callbackFlow {
+                    Log.d(TAG, "callbackFlow: start")
+
+                    val closed = AtomicBoolean(false)
+                    var wifiGate: WifiReadyGate? = null
+                    var adbWifiGate: AdbWifiGate? = null
+
+                    fun safeClose(cause: Throwable? = null) {
+                        if (closed.compareAndSet(false, true)) {
+                            if (cause != null) {
+                                Log.e(TAG, "callbackFlow: closing with error", cause)
+                                close(cause)
+                            } else {
+                                Log.d(TAG, "callbackFlow: closing normally")
+                                close()
+                            }
+                        } else {
+                            Log.w(TAG, "callbackFlow: safeClose called but already closed")
+                        }
+                    }
+
+                    val adbMdns = AdbMdns(context, AdbMdns.TLS_CONNECT) { p ->
+                        Log.d(TAG, "AdbMdns callback: port=$p")
+
+                        if (p <= 0) {
+                            Log.e(TAG, "AdbMdns callback: invalid port")
+                            safeClose(IllegalStateException(context.getString(R.string.adb_failed_to_get_port)))
+                            return@AdbMdns
+                        }
+
+                        val sendResult = trySend(p)
+                        Log.d(
+                            TAG,
+                            "callbackFlow: trySend($p) success=${sendResult.isSuccess}"
+                        )
+                        if (sendResult.isSuccess) ActivationLog.success("Found wireless debugging port $p")
+
+                        if (!sendResult.isSuccess) {
+                            safeClose(
+                                IllegalStateException(context.getString(R.string.failed_to_emit_port))
+                            )
+                            return@AdbMdns
+                        }
+
+                        safeClose()
+                    }
+
+                    Log.d(TAG, "callbackFlow: start WifiReadyGate")
+
+                    wifiGate = WifiReadyGate(
+                        context,
+                        onReady = {
+                            if (closed.get()) return@WifiReadyGate
+                            Log.d(TAG, "WifiReadyGate: onReady")
+                            ActivationLog.success("Wi-Fi is connected")
+
+                            onStep(ActivationStep.WIRELESS_DEBUGGING)
+                            val cr = context.contentResolver
+                            if (context.checkSelfPermission(WRITE_SECURE_SETTINGS)
+                                == PackageManager.PERMISSION_GRANTED
+                            ) {
+                                ActivationLog.info("Turning on wireless debugging (WRITE_SECURE_SETTINGS granted)")
+                                if (Settings.Global.getInt(cr, ADB_WIFI_ENABLED, 0) == 0) {
+                                    enabledWirelessHere.set(true)
+                                }
+                                enableAdbSettings(cr, wireless = true)
+                            } else {
+                                ActivationLog.warn("No WRITE_SECURE_SETTINGS — wireless debugging must already be on")
+                            }
+
+                            Log.d(TAG, "callbackFlow: start AdbWifiGate")
+
+                            adbWifiGate = AdbWifiGate(
+                                context,
+                                onReady = {
+                                    if (closed.get()) return@AdbWifiGate
+                                    ActivationLog.success("Wireless debugging is on")
+                                    ActivationLog.info("Looking up the ADB port (mDNS)…")
+                                    onStep(ActivationStep.PORT)
+                                    adbMdns.runCatching {
+                                        start()
+                                    }.onFailure {
+                                        ActivationLog.error("Couldn't start the mDNS lookup", it)
+                                        safeClose(it)
+                                    }
+                                },
+                                onFail = {
+                                    ActivationLog.error("Wireless debugging didn't turn on")
+                                    safeClose(
+                                        IllegalStateException(context.getString(R.string.adb_wifi_failed_to_auto_active))
+                                    )
+                                }
+                            ).also { it.start() }
+                        },
+                        onFail = {
+                            ActivationLog.error("Wi-Fi isn't connected")
+                            safeClose(
+                                IllegalStateException(context.getString(R.string.wifi_failed_to_connect))
+                            )
+                        }
+                    ).also { it.start() }
+
+                    awaitClose {
+                        Log.d(TAG, "callbackFlow: awaitClose -> stop gates & mdns")
+                        wifiGate?.stop()
+                        adbWifiGate?.stop()
+                        adbMdns.stop()
+                    }
+                }.first().also {
+                    Log.d(TAG, "callbackFlow: first() received port=$it")
+                }
+            }.getOrElse {
+                ActivationLog.error("Couldn't get the ADB port", it)
+                result(AdbStateInfo.Failed(it.message ?: ""))
+                return
+            }
+
+            Log.d(TAG, "awaitAdbPort: SUCCESS port=$port")
+
+            handedOffToClient = true
+            startAdbClient(context, port, onStep, closeWirelessAfterStart = true, result = result)
+        } finally {
+            if (!handedOffToClient && enabledWirelessHere.get()) {
+                disableWirelessDebugging(context)
+            }
+        }
     }
 
     suspend fun startAdbClient(
         context: Context,
         port: Int,
         onStep: (ActivationStep) -> Unit = {},
+        closeWirelessAfterStart: Boolean = false,
         result: (AdbStateInfo) -> Unit = {}
     ) {
         if (port <= 0) {
             ActivationLog.error("No valid ADB port")
+            if (closeWirelessAfterStart) disableWirelessDebugging(context)
             result(AdbStateInfo.Failed(context.getString(R.string.adb_failed_to_get_port)))
             return
         }
@@ -223,6 +295,7 @@ object AdbStarter {
         }
             .getOrElse {
                 ActivationLog.error("Couldn't load this app's ADB key", it)
+                if (closeWirelessAfterStart) disableWirelessDebugging(context)
                 result(AdbStateInfo.Failed(context.getString(R.string.adb_failed_to_auto_active)))
                 return
             }
@@ -258,6 +331,7 @@ object AdbStarter {
                 // EOF/SocketException here are expected; any other failure is fatal.
                 if (it !is EOFException && it !is SocketException) {
                     ActivationLog.error("Couldn't switch adbd to TCP", it)
+                    if (closeWirelessAfterStart) disableWirelessDebugging(context)
                     result(AdbStateInfo.Failed(context.getString(R.string.adb_failed_to_switch_tcp)))
                     return
                 }
@@ -270,6 +344,7 @@ object AdbStarter {
                 ActivationLog.success("adbd is listening on TCP port $tcpPort")
             }.onFailure {
                 ActivationLog.error("adbd didn't come back on TCP port $tcpPort", it)
+                if (closeWirelessAfterStart) disableWirelessDebugging(context)
                 result(AdbStateInfo.Failed(context.getString(R.string.adb_failed_to_switch_tcp)))
                 return
             }
@@ -303,6 +378,8 @@ object AdbStarter {
         attempt.onSuccess {
             ActivationLog.success("Starter finished")
             AxeronSettings.setLastLaunchMode(AxeronSettings.LaunchMethod.ADB)
+            // Turn off wireless debugging before notifying callers, which may immediately cancel this job.
+            if (closeWirelessAfterStart) finishWirelessSession(context)
             result(AdbStateInfo.Success(context.getString(R.string.adb_client_connected)))
         }.onFailure {
             // The starter may have started the server and the connection dropped afterwards
@@ -311,9 +388,11 @@ object AdbStarter {
             if (starterRan && awaitServer()) {
                 ActivationLog.success("Starter ran; the new server is reachable")
                 AxeronSettings.setLastLaunchMode(AxeronSettings.LaunchMethod.ADB)
+                if (closeWirelessAfterStart) finishWirelessSession(context)
                 result(AdbStateInfo.Success(context.getString(R.string.adb_client_connected)))
             } else {
                 ActivationLog.error("ADB connection failed", it)
+                if (closeWirelessAfterStart) disableWirelessDebugging(context)
                 result(AdbStateInfo.Failed(context.getString(R.string.failed_to_connect_adb_client)))
             }
         }

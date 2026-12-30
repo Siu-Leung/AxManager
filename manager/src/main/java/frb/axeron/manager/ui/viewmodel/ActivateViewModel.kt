@@ -494,7 +494,7 @@ class ActivateViewModel : ViewModel() {
 
         // An app can't switch Wi-Fi on, so the user does, in Wi-Fi settings; the attempt goes on
         // once it is connected, and only then can pairing be the fallback.
-        if (!AdbEnvironment.isWifiConnected(context)) {
+        if (AdbEnvironment.isWifiRequired() && !AdbEnvironment.isWifiConnected(context)) {
             ActivationLog.warn("Wi-Fi is off — turn it on in the panel, the activation continues once it is connected")
             requestEnableWifi(context)
             val connected = withTimeoutOrNull(WIFI_WAIT_MS) {
