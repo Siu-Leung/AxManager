@@ -12,6 +12,7 @@ import frb.axeron.server.util.UserHandleCompat
 import frb.axeron.shared.AxeronApiConstant
 import frb.axeron.shared.PathHelper
 import frb.axeron.server.util.PackageManagerCompat
+import rikka.hidden.compat.PackageManagerApis
 import rikka.hidden.compat.UserManagerApis
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -203,27 +204,37 @@ class AxeronConfigManager : ConfigManager() {
 
     private fun updateLocked(uid: Int, packages: List<String?>?, mask: Int, values: Int) {
         var entry = findLocked(uid)
+        var changed = false
         if (entry == null) {
             entry = AxeronConfig.PackageEntry(uid, mask and values)
-            entry.signature = signatureOf(uid, PackageManagerApis.getPackagesForUidNoThrow(uid))
             config.packages!!.add(entry)
+            changed = true
         } else {
             val newValue = (entry.flags and mask.inv()) or (mask and values)
-            if (newValue == entry.flags) {
-                return
+            if (newValue != entry.flags) {
+                entry.flags = newValue
+                changed = true
             }
-            entry.flags = newValue
         }
-        if (packages != null) {
-            val entryPackages = entry.packages ?: ArrayList<String>().also { entry.packages = it }
-            for (packageName in packages) {
-                if (packageName == null || entryPackages.contains(packageName)) {
-                    continue
-                }
+        val entryPackages = entry.packages ?: ArrayList<String>().also { entry.packages = it }
+        val sourcePackages: List<String?> =
+            packages ?: if (entryPackages.isEmpty()) PackageManagerApis.getPackagesForUidNoThrow(uid) else emptyList()
+        for (packageName in sourcePackages) {
+            if (!packageName.isNullOrEmpty() && !entryPackages.contains(packageName)) {
                 entryPackages.add(packageName)
+                changed = true
             }
         }
-        scheduleWriteLocked()
+        if (entry.signature == null) {
+            val resolved = if (entryPackages.isNotEmpty()) entryPackages else PackageManagerApis.getPackagesForUidNoThrow(uid)
+            signatureOf(uid, resolved)?.let {
+                entry.signature = it
+                changed = true
+            }
+        }
+        if (changed) {
+            scheduleWriteLocked()
+        }
     }
 
     override fun update(uid: Int, packages: List<String?>?, mask: Int, values: Int) {

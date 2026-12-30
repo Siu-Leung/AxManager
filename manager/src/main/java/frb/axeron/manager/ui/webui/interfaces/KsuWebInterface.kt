@@ -50,9 +50,6 @@ import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "KsuWebInterface"
 
-/**
- * Unrooted by FahrezONE
- */
 class KsuWebInterface(
     val context: Context,
     private val webView: WebView,
@@ -261,7 +258,8 @@ class KsuWebInterface(
             }
 
             currentModuleInfo = flattenOneLevel(currentInfo.toMap()).toMutableMap().also {
-                it["moduleDir"] = modDir
+                // Gson serializes java.io.File as {"path": ...}; KernelSU WebUI expects a string path.
+                it["moduleDir"] = modDir.absolutePath
             }
             break
         }

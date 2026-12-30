@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import java.util.concurrent.atomic.AtomicBoolean
 
 class AdbWifiGate(
     private val ctx: Context,
@@ -16,12 +17,20 @@ class AdbWifiGate(
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val startAt = SystemClock.uptimeMillis()
+    private val done = AtomicBoolean(false)
 
     fun start() {
         check()
     }
 
+    fun stop() {
+        done.set(true)
+        handler.removeCallbacksAndMessages(null)
+    }
+
     private fun check() {
+        if (done.get()) return
+
         val enabled =
             Settings.Global.getInt(
                 ctx.contentResolver,
@@ -30,7 +39,7 @@ class AdbWifiGate(
             ) == 1
 
         if (enabled) {
-            onReady()
+            if (done.compareAndSet(false, true)) onReady()
             return
         }
 
@@ -38,12 +47,12 @@ class AdbWifiGate(
             ctx.checkSelfPermission(WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
         if (!permission) {
-            onFail()
+            if (done.compareAndSet(false, true)) onFail()
             return
         }
 
         if (SystemClock.uptimeMillis() - startAt > timeoutMs) {
-            onFail()
+            if (done.compareAndSet(false, true)) onFail()
             return
         }
 

@@ -34,6 +34,44 @@ fun createShell(globalMnt: Boolean = false): Shell {
     }
 }
 
+private val FALLBACK_SU_PATHS = listOf(
+    "/data/adb/ksu/bin/su",
+    "/data/adb/ap/bin/su",
+    "/sbin/su",
+    "/system/xbin/su",
+    "/system/bin/su",
+)
+
+/**
+ * Acquires a dedicated root (`su`) shell directly, bypassing `libaxsh.so`.
+ * Avoids the 3 s `AxBroker` wait when the server is offline, avoids attaching to an
+ * already-running ADB-mode (`uid=2000`) server, and tries explicit `su` paths (e.g. when
+ * KernelSU SuCompat is disabled) without throwing `NoShellException`.
+ */
+fun createRootShell(globalMnt: Boolean = false): Shell? {
+    val primary = runCatching {
+        Shell.Builder.create().apply {
+            if (globalMnt) setFlags(Shell.FLAG_MOUNT_MASTER)
+        }.build()
+    }.getOrNull()
+    if (primary != null) {
+        if (primary.isRoot) return primary
+        runCatching { primary.close() }
+    }
+
+    for (suPath in FALLBACK_SU_PATHS) {
+        val cmd = if (globalMnt) arrayOf(suPath, "--mount-master") else arrayOf(suPath)
+        val fallback = runCatching {
+            Shell.Builder.create().setCommands(*cmd).build()
+        }.getOrNull()
+        if (fallback != null) {
+            if (fallback.isRoot) return fallback
+            runCatching { fallback.close() }
+        }
+    }
+    return null
+}
+
 inline fun <T> withNewShell(
     globalMnt: Boolean = false,
     block: Shell.() -> T

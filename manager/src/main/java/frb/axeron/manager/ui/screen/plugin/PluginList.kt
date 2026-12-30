@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
@@ -41,6 +42,7 @@ import frb.axeron.manager.ui.component.disableWebUIShortcut
 import frb.axeron.manager.ui.component.enableWebUIShortcut
 import frb.axeron.manager.ui.component.rememberConfirmDialog
 import frb.axeron.manager.ui.component.rememberLoadingDialog
+import frb.axeron.manager.ui.component.rememberReigniteSheet
 import frb.axeron.manager.ui.util.DownloadListener
 import frb.axeron.manager.ui.util.LocalFloatingBarInset
 import frb.axeron.manager.ui.util.download
@@ -72,6 +74,7 @@ fun PluginList(
 
     val loadingDialog = rememberLoadingDialog()
     val confirmDialog = rememberConfirmDialog()
+    val reigniteSheet = rememberReigniteSheet()
 
     var expandedPluginId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -177,15 +180,20 @@ fun PluginList(
             disableWebUIShortcut(context, plugin.prop.id)
             viewModel.fetchModuleList()
         }
-        if (success) {
+        val message = if (success) {
             successUninstall.format(plugin.prop.name)
         } else {
             failedUninstall.format(plugin.prop.name)
         }
-        if (success) {
-            restartService
-        } else {
-            null
+        val actionLabel = if (success) restartService else null
+        val result = snackBarHost.showSnackbar(
+            message = message,
+            actionLabel = actionLabel
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            if (reigniteSheet.reignite()) {
+                viewModel.fetchModuleList()
+            }
         }
     }
 

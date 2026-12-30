@@ -116,7 +116,6 @@ dependencies {
     compileOnly(libs.rikka.hidden.stub)
 
     implementation(libs.topjohnwu.libsu.core)
-    implementation(libs.topjohnwu.libsu.io)
 
     implementation(libs.gson)
     implementation(libs.markdown)
@@ -132,14 +131,9 @@ dependencies {
     implementation(project(":axsh"))
     // libaxreignite.so: the plugin igniter, run by the plugin service and the server's watchdog.
     implementation(project(":reignite"))
-    implementation(libs.sdp.android)
     implementation(libs.material)
     implementation(libs.hiddenapibypass)
     implementation(libs.ansi.library)
     implementation(libs.ansi.library.ktx)
-
-    implementation(libs.sheet.compose.dialogs.core)
-    implementation(libs.sheet.compose.dialogs.list)
-    implementation(libs.sheet.compose.dialogs.input)
     implementation(libs.capsule)
 }

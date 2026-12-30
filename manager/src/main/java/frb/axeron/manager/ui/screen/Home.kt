@@ -12,10 +12,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -37,16 +35,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Cancel
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Update
@@ -80,14 +74,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.Dp
-import frb.axeron.manager.ui.component.SettingsDivider
 import frb.axeron.api.Axeron
 import frb.axeron.api.core.AxeronSettings
 import androidx.compose.foundation.layout.RowScope
@@ -102,7 +93,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -134,8 +124,6 @@ import frb.axeron.manager.ui.component.rememberReigniteSheet
 import frb.axeron.manager.ui.util.ClipboardUtil
 import frb.axeron.manager.ui.util.LocalFloatingBarInset
 import frb.axeron.manager.ui.component.FloatingBarFab
-import frb.axeron.manager.ui.util.checkNewVersion
-import frb.axeron.manager.ui.util.module.LatestVersionInfo
 import frb.axeron.manager.ui.viewmodel.ActivateViewModel
 import frb.axeron.manager.ui.viewmodel.ViewModelGlobal
 import frb.axeron.server.Mode
@@ -325,13 +313,8 @@ fun HomeScreen(navigator: DestinationsNavigator, viewModelGlobal: ViewModelGloba
                 )
             }
 
-            UpdateCard()
-
             HomeSectionHeader(stringResource(R.string.home_section_device))
             InfoCard(activateViewModel)
-
-            HomeSectionHeader(stringResource(R.string.home_section_help))
-            LinksCard()
         }
     }
 }
@@ -1196,50 +1179,6 @@ private fun ServiceInfoStrip(uptime: String, pid: String, version: String) {
     }
 }
 
-@Composable
-fun UpdateCard() {
-    val latestVersionInfo = LatestVersionInfo()
-    val newVersion by produceState(initialValue = latestVersionInfo) {
-        value = withContext(Dispatchers.IO) {
-            checkNewVersion()
-        }
-    }
-
-    val currentVersionCode = BuildConfig.VERSION_CODE
-    val newVersionCode = newVersion.versionCode
-    val newVersionUrl = newVersion.downloadUrl
-    val changelog = newVersion.changelog
-
-    val uriHandler = LocalUriHandler.current
-    val title = stringResource(R.string.changelog)
-    val updateText = stringResource(R.string.update)
-    val newVersionAvailable = stringResource(R.string.new_version_available)
-
-    AnimatedVisibility(
-        visible = newVersionCode > currentVersionCode,
-        enter = fadeIn() + expandVertically(),
-        exit = shrinkVertically() + fadeOut()
-    ) {
-        val updateDialog = rememberConfirmDialog(onConfirm = { uriHandler.openUri(newVersionUrl) })
-        WarningCard(
-            message = newVersionAvailable.format(newVersionCode),
-            color = MaterialTheme.colorScheme.primary,
-            icon = Icons.Outlined.Update
-        ) {
-            if (changelog.isEmpty()) {
-                uriHandler.openUri(newVersionUrl)
-            } else {
-                updateDialog.showConfirm(
-                    title = title,
-                    content = changelog,
-                    markdown = true,
-                    confirm = updateText
-                )
-            }
-        }
-    }
-}
-
 /** Entry to Quick Settings while the server is off. */
 @Composable
 private fun QuickSettingsCard(count: Int, onClick: () -> Unit) {
@@ -1385,108 +1324,6 @@ private fun DeviceFactCell(fact: DeviceFact, modifier: Modifier) {
     }
 }
 
-/** Support, docs and issue links in one card instead of three separate ones. */
-@Composable
-fun LinksCard() {
-    val uriHandler = LocalUriHandler.current
-    val githubFahrez182 = "https://github.com/fahrez182/AxManager"
-    val learnAxManager = "https://fahrez182.github.io/AxManager"
-    val githubIssueUrl = "https://github.com/fahrez182/AxManager/issues"
-    val telegramUrl = "https://t.me/axeron_manager"
-
-    AxCard {
-        LinkRow(
-            icon = Icons.Outlined.FavoriteBorder,
-            title = stringResource(R.string.support_me),
-            message = stringResource(R.string.support_me_msg),
-            onClick = { uriHandler.openUri(githubFahrez182) }
-        ) {
-            LinkTrailingIcon()
-        }
-        InfoRowDivider()
-        LinkRow(
-            icon = Icons.AutoMirrored.Outlined.MenuBook,
-            title = stringResource(R.string.learn_more),
-            message = stringResource(R.string.learn_more_msg),
-            onClick = { uriHandler.openUri(learnAxManager) }
-        ) {
-            LinkTrailingIcon()
-        }
-        InfoRowDivider()
-        LinkRow(
-            icon = Icons.Outlined.BugReport,
-            title = stringResource(R.string.report_issue),
-            message = "${stringResource(R.string.report_issue_msg)} ${stringResource(R.string.report_issue_msg2)}",
-            onClick = null,
-            // IconButtons carry 12dp of their own padding; trim the row's so the icons line up
-            // with the ↗ icons above (16dp from the edge).
-            endPadding = 4.dp
-        ) {
-            IconButton(onClick = { uriHandler.openUri(githubIssueUrl) }) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_github),
-                    contentDescription = "Report to github",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            IconButton(onClick = { uriHandler.openUri(telegramUrl) }) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_telegram),
-                    contentDescription = "Report to telegram",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LinkRow(
-    icon: ImageVector,
-    title: String,
-    message: String,
-    onClick: (() -> Unit)?,
-    endPadding: Dp = 16.dp,
-    trailing: @Composable () -> Unit
-) {
-    // Same row metrics as Settings: 16dp gutter, 36dp badge, 12dp gap.
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(start = 16.dp, end = endPadding, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        IconBadge(imageVector = icon)
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp)
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        trailing()
-    }
-}
-
-@Composable
-private fun LinkTrailingIcon() {
-    Icon(
-        modifier = Modifier.size(20.dp),
-        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-    )
-}
-
 @Composable
 private fun Chevron() {
     Icon(
@@ -1494,12 +1331,6 @@ private fun Chevron() {
         contentDescription = null,
         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
     )
-}
-
-@Composable
-private fun InfoRowDivider() {
-    // Same inset as Settings rows: lines up with the text after the badge.
-    SettingsDivider()
 }
 
 @Composable

@@ -75,7 +75,10 @@ class AxPathHandler @SuppressLint("RestrictedApi") constructor(
                 val mimeType = guessMimeType(path)
                 Log.d(TAG, "Requested path is: " + getCanonicalDirPath(file))
                 return WebResourceResponse(mimeType, null, stream).apply {
-                    responseHeaders = mapOf("Content-Security-Policy" to PLUGIN_CSP)
+                    responseHeaders = mapOf(
+                        "Content-Security-Policy" to PLUGIN_CSP,
+                        "Access-Control-Allow-Origin" to "*"
+                    )
                 }
             } else {
                 Log.e(

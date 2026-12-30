@@ -7,15 +7,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.core.content.ContextCompat
-import frb.axeron.manager.AxeronApplication.Companion.axeronApp
-import frb.axeron.manager.ui.util.module.LatestVersionInfo
-import okhttp3.Request
-import org.json.JSONObject
 
 /**
  * @author weishu
@@ -34,7 +29,7 @@ fun download(
 
     val query = DownloadManager.Query()
     query.setFilterByStatus(DownloadManager.STATUS_RUNNING or DownloadManager.STATUS_PAUSED or DownloadManager.STATUS_PENDING)
-    downloadManager.query(query).use { cursor ->
+    downloadManager.query(query)?.use { cursor ->
         while (cursor.moveToNext()) {
             val uri = cursor.getString(cursor.getColumnIndex(DownloadManager.COLUMN_URI))
             val localUri = cursor.getString(cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI))
@@ -44,7 +39,7 @@ fun download(
                 if (status == DownloadManager.STATUS_RUNNING || status == DownloadManager.STATUS_PENDING) {
                     onDownloading()
                     return
-                } else if (status == DownloadManager.STATUS_SUCCESSFUL) {
+                } else if (status == DownloadManager.STATUS_SUCCESSFUL && !localUri.isNullOrEmpty()) {
                     onDownloaded(Uri.parse(localUri))
                     return
                 }
@@ -65,68 +60,31 @@ fun download(
     downloadManager.enqueue(request)
 }
 
-fun checkNewVersion(): LatestVersionInfo {
-    // Next version updates
-    val url = "https://api.github.com/repos/fahrez182/AxManager/releases/latest"
-    // default null value if failed
-    val defaultValue = LatestVersionInfo()
-    runCatching {
-        axeronApp.okhttpClient.newCall(Request.Builder().url(url).build()).execute()
-            .use { response ->
-                if (!response.isSuccessful) {
-                    return defaultValue
-                }
-                val body = response.body?.string() ?: return defaultValue
-                val json = JSONObject(body)
-                val changelog = json.optString("body")
-
-                val assets = json.getJSONArray("assets")
-                val apkAssets = buildList {
-                    for (i in 0 until assets.length()) {
-                        val asset = assets.getJSONObject(i)
-                        add(ReleaseApkAsset(
-                            name = asset.getString("name"),
-                            downloadUrl = asset.getString("browser_download_url")
-                        ))
-                    }
-                }
-                val selected = selectReleaseApk(apkAssets, Build.SUPPORTED_ABIS.asList())
-                if (selected != null) {
-                    return LatestVersionInfo(
-                        selected.versionCode,
-                        selected.downloadUrl,
-                        changelog
-                    )
-                }
-
-            }
-    }
-    return defaultValue
-}
-
 @Composable
 fun DownloadListener(context: Context, onDownloaded: (Uri) -> Unit) {
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             @SuppressLint("Range")
-            override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == DownloadManager.ACTION_DOWNLOAD_COMPLETE) {
-                    val id = intent.getLongExtra(
-                        DownloadManager.EXTRA_DOWNLOAD_ID, -1
-                    )
-                    val query = DownloadManager.Query().setFilterById(id)
-                    val downloadManager =
-                        context?.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                    val cursor = downloadManager.query(query)
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
+                val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+                if (id == -1L) return
+                val query = DownloadManager.Query().setFilterById(id)
+                val downloadManager =
+                    (ctx ?: context).getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+                        ?: return
+                downloadManager.query(query)?.use { cursor ->
                     if (cursor.moveToFirst()) {
                         val status = cursor.getInt(
                             cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
                         )
                         if (status == DownloadManager.STATUS_SUCCESSFUL) {
-                            val uri = cursor.getString(
+                            val localUri = cursor.getString(
                                 cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
                             )
-                            onDownloaded(Uri.parse(uri))
+                            if (!localUri.isNullOrEmpty()) {
+                                onDownloaded(Uri.parse(localUri))
+                            }
                         }
                     }
                 }

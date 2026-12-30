@@ -109,7 +109,7 @@ class BootWatchdogService : Service() {
 
     private suspend fun run() {
         step(ActivationStep.WIFI)
-        if (!AdbEnvironment.isWifiConnected(this)) {
+        if (AdbEnvironment.isWifiRequired() && !AdbEnvironment.isWifiConnected(this)) {
             ActivationLog.warn("Wi-Fi is off — waiting for it to be turned on")
             val connected = withTimeoutOrNull(WIFI_WAIT_MS) {
                 while (!AdbEnvironment.isWifiConnected(this@BootWatchdogService)) delay(1000)

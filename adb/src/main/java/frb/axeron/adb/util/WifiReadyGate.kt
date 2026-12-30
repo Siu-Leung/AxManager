@@ -9,6 +9,7 @@ import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import java.util.concurrent.atomic.AtomicBoolean
 
 class WifiReadyGate(
     context: Context,
@@ -21,25 +22,26 @@ class WifiReadyGate(
         private const val TAG = "WifiReadyGate"
     }
 
+    private val appContext = context.applicationContext
+
     private val cm =
-        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
     private val wm =
-        context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        appContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
 
     private val handler = Handler(Looper.getMainLooper())
 
-    private var fired = false
-    private var started = false
+    private val started = AtomicBoolean(false)
+    private val done = AtomicBoolean(false)
 
     fun start() {
-        if (started) return
-        started = true
+        if (!started.compareAndSet(false, true)) return
 
         Log.d(TAG, "start()")
 
-        if (isWifiLinkUp()) {
-            Log.d(TAG, "Wi-Fi link already up (link-layer)")
+        if (isWifiLinkUp() || AdbEnvironment.isWifiConnected(appContext)) {
+            Log.d(TAG, "Wi-Fi link already up")
             fire(null)
             return
         }
@@ -52,20 +54,29 @@ class WifiReadyGate(
 //            return
 //        }
 
-        cm.registerDefaultNetworkCallback(callback)
+        runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+        }.onFailure {
+            Log.e(TAG, "registerDefaultNetworkCallback failed", it)
+            fail()
+            return
+        }
 
         handler.postDelayed({
-            if (!fired) {
+            if (!done.get()) {
                 Log.e(TAG, "timeout")
-                cleanup()
-                onFail()
+                fail()
             }
         }, timeoutMs)
     }
 
+    fun stop() {
+        done.set(true)
+        cleanup()
+    }
+
     private fun fire(network: Network?) {
-        if (fired) return
-        fired = true
+        if (!done.compareAndSet(false, true)) return
 
         Log.d(TAG, "fire() network=$network")
 
@@ -75,6 +86,12 @@ class WifiReadyGate(
 
         cleanup()
         onReady(network)
+    }
+
+    private fun fail() {
+        if (!done.compareAndSet(false, true)) return
+        cleanup()
+        onFail()
     }
 
     private fun cleanup() {
@@ -120,14 +137,12 @@ class WifiReadyGate(
 
         override fun onUnavailable() {
             Log.w(TAG, "onUnavailable()")
-            cleanup()
-            onFail()
+            fail()
         }
 
         override fun onLost(network: Network) {
             Log.w(TAG, "onLost($network)")
-            cleanup()
-            onFail()
+            fail()
         }
     }
 }
