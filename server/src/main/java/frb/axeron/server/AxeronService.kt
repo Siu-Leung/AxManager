@@ -31,6 +31,7 @@ import frb.axeron.server.ServerConstants.SHIZUKU_MANAGER_APPLICATION_ID
 import frb.axeron.server.api.RemoteProcessHolder
 import frb.axeron.server.axsh.AxshServer
 import frb.axeron.server.util.HandlerUtil
+import frb.axeron.server.util.PackageManagerCompat
 import frb.axeron.server.util.IContentProviderCompat
 import frb.axeron.server.util.OsUtils
 import frb.axeron.server.util.UserHandleCompat
@@ -273,8 +274,8 @@ open class AxeronService :
          */
         fun resolveRunningManager(): RunningManager? {
             val apk = System.getProperty("java.class.path")?.substringBefore(':') ?: return null
-            val owner = PackageManagerApis.getInstalledPackagesNoThrow(0, 0)
-                .firstOrNull { it?.applicationInfo?.sourceDir == apk } ?: return null
+            val owner = PackageManagerCompat.getInstalledPackages(0, 0)
+                .firstOrNull { it.applicationInfo?.sourceDir == apk } ?: return null
             val digest = certDigest(owner.packageName) ?: return null
             return RunningManager(owner.packageName, owner.applicationInfo!!.uid, digest)
         }
@@ -302,7 +303,7 @@ open class AxeronService :
 
         fun sendBinderToClient(binder: IBinder, userId: Int) {
             try {
-                for (pi in PackageManagerApis.getInstalledPackagesNoThrow(
+                for (pi in PackageManagerCompat.getInstalledPackages(
                     PackageManager.GET_PERMISSIONS.toLong(),
                     userId
                 )) {
@@ -1483,7 +1484,7 @@ open class AxeronService :
         // so it follows upstream Shizuku: apps that already have a permission entry, plus apps
         // built on Shizuku-API (V3_SUPPORT meta-data and the API_V23 permission).
         for (user in users) {
-            val packages = PackageManagerApis.getInstalledPackagesNoThrow(
+            val packages = PackageManagerCompat.getInstalledPackages(
                 (PackageManager.GET_META_DATA or PackageManager.GET_PERMISSIONS).toLong(),
                 user
             )
