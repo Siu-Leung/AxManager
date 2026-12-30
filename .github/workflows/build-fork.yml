@@ -8,7 +8,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -74,11 +78,15 @@ jobs:
           test "${#apks[@]}" -ge 1
           cp "${apks[0]}" out/apk/
           apk=$(find out/apk -maxdepth 1 -name '*.apk' -print -quit)
+          stable_apk="out/apk/AxManager-arm64-v8a-release.apk"
+          if [ "$apk" != "$stable_apk" ]; then
+            cp "$apk" "$stable_apk"
+          fi
           ls -l out/apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
-          unzip -tq "$apk"
-          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libaxeron.so'
-          (cd out/apk && sha256sum "$(basename "$apk")" > SHA256SUMS.txt)
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$stable_apk"
+          unzip -tq "$stable_apk"
+          unzip -Z1 "$stable_apk" | grep -Fx 'lib/arm64-v8a/libaxeron.so'
+          (cd out/apk && sha256sum *.apk > SHA256SUMS.txt)
           cat out/apk/SHA256SUMS.txt
 
       - name: Upload APK artifact
@@ -87,3 +95,29 @@ jobs:
           name: axmanager-fork-arm64
           path: out/apk/
           if-no-files-found: error
+
+      - name: Publish direct bare APK Pre-release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          tag="fork-latest"
+          versioned_apk=$(find out/apk -maxdepth 1 -name 'AxManager_v*.apk' -print -quit)
+          stable_apk="out/apk/AxManager-arm64-v8a-release.apk"
+          assets=("$stable_apk" "out/apk/SHA256SUMS.txt")
+          if [ -n "$versioned_apk" ] && [ "$versioned_apk" != "$stable_apk" ]; then
+            assets+=("$versioned_apk")
+          fi
+          notes=$(printf "Built from commit %s on branch \`%s\`.\n\n- **Direct APK**: \`AxManager-arm64-v8a-release.apk\`\n- **Persistent signing cert SHA-256**: \`24:11:5E:EC:E7:9A:14:03:41:21:E0:99:AF:6A:26:E7:F0:6C:A5:B4:7B:E1:DF:2A:99:16:A0:D4:73:8F:61:5D\` (supports direct in-place overwrite install \`覆盖安装\`)\n\n\`\`\`\n%s\n\`\`\`\n" "${GITHUB_SHA}" "${GITHUB_REF_NAME}" "$(cat out/apk/SHA256SUMS.txt)")
+          if gh release view "$tag" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --clobber -R "${GITHUB_REPOSITORY}"
+            gh release edit "$tag" --prerelease --target "${GITHUB_SHA}" --title "AxManager Fork Latest Build (arm64-v8a)" --notes "$notes" -R "${GITHUB_REPOSITORY}"
+          else
+            gh release create "$tag" "${assets[@]}" \
+              --prerelease \
+              --target "${GITHUB_SHA}" \
+              --title "AxManager Fork Latest Build (arm64-v8a)" \
+              --notes "$notes" \
+              -R "${GITHUB_REPOSITORY}"
+          fi
